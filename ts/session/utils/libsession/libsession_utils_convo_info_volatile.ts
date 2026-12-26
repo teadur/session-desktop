@@ -231,13 +231,34 @@ async function refreshConvoVolatileCached(
         }
         refreshed = true;
         break;
-      case 'Community':
-        const fromWrapperCommunity = await ConvoInfoVolatileWrapperActions.getCommunity(convoId);
+      case 'Community': {
+        let fromWrapperCommunity = await ConvoInfoVolatileWrapperActions.getCommunity(convoId);
+        if (!fromWrapperCommunity) {
+          // The wrapper keys communities by full URL including the server
+          // pubkey, while convoId omits it. If the plain lookup misses,
+          // retry with the full URL built from the room details, otherwise
+          // the cached lastReadTsMs stays empty and re-polled messages are
+          // inserted as unread again (badge returns after reading).
+          const convo = ConvoHub.use().get(convoId);
+          const roomDetails = convo
+            ? OpenGroupData.getV2OpenGroupRoomByRoomId(convo.toOpenGroupV2())
+            : null;
+          if (roomDetails && !isEmpty(roomDetails.serverPublicKey)) {
+            const fullUrlWithPubkey = await UserGroupsWrapperActions.buildFullUrlFromDetails(
+              roomDetails.serverUrl,
+              roomDetails.roomId,
+              roomDetails.serverPublicKey
+            );
+            fromWrapperCommunity =
+              await ConvoInfoVolatileWrapperActions.getCommunity(fullUrlWithPubkey);
+          }
+        }
         if (fromWrapperCommunity && fromWrapperCommunity.fullUrlWithPubkey) {
           mappedCommunityWrapperValues.set(convoId, fromWrapperCommunity);
         }
         refreshed = true;
         break;
+      }
 
       default:
         assertUnreachable(convoType, `refreshConvoVolatileCached unhandled case "${convoType}"`);

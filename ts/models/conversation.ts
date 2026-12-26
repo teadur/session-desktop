@@ -2605,7 +2605,15 @@ export class ConversationModel extends Model<ConversationAttributes> {
     const oldUnreadNowRead = await this.getUnreadByConversation(newestUnreadDate);
 
     if (!oldUnreadNowRead.length) {
-      // no new messages where read, no need to do anything
+      // No messages changed state locally, but the read position may still
+      // need to reach the volatile wrapper / other devices (e.g. the
+      // messages were already read here while forcedUnread or an older
+      // lastReadTsMs is still synced). Without this, a later config sync
+      // can resurrect the unread badge seconds after reading.
+      if (this.isMarkedUnread()) {
+        await this.markAsUnread(false, false);
+        await this.commit();
+      }
       return;
     }
 
@@ -2645,6 +2653,7 @@ export class ConversationModel extends Model<ConversationAttributes> {
       conversationActions.messagesChanged(oldUnreadNowRead.map(m => m.getMessageModelProps()))
     );
 
+    await this.markAsUnread(false, false);
     await this.commit();
 
     if (readDetails.length) {
