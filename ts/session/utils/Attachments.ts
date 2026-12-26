@@ -29,7 +29,10 @@ export interface RawQuoteAttachment {
   thumbnail?: Attachment;
 }
 
-async function uploadToFileServer(params: UploadParams): Promise<AttachmentPointerWithUrl> {
+async function uploadToFileServer(
+  params: UploadParams,
+  options?: { preferAdvanced?: boolean }
+): Promise<AttachmentPointerWithUrl> {
   const { attachment } = params;
   if (typeof attachment !== 'object' || attachment == null) {
     throw new Error('Invalid attachment passed.');
@@ -61,7 +64,7 @@ async function uploadToFileServer(params: UploadParams): Promise<AttachmentPoint
   pointer.key = encryptedContent.encryptionKey;
 
   // use file server v2
-  const uploadToV2Result = await uploadFileToFsWithOnionV4(encryptedContent.encryptedData);
+  const uploadToV2Result = await uploadFileToFsWithOnionV4(encryptedContent.encryptedData, options);
   if (uploadToV2Result) {
     const pointerWithUrl: AttachmentPointerWithUrl = {
       ...pointer,
@@ -76,7 +79,9 @@ async function uploadToFileServer(params: UploadParams): Promise<AttachmentPoint
 export async function uploadAttachmentsToFileServer(
   attachments: Array<Attachment>
 ): Promise<Array<AttachmentPointerWithUrl>> {
-  const promises = (attachments || []).map(async attachment => uploadToFileServer({ attachment }));
+  const promises = (attachments || []).map(async attachment =>
+    uploadToFileServer({ attachment }, { preferAdvanced: true })
+  );
 
   return Promise.all(promises);
 }

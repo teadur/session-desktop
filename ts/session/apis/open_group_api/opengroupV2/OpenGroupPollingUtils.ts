@@ -17,6 +17,8 @@ export type OpenGroupRequestHeaders = {
   'X-SOGS-Nonce': string;
   /** content-type required for batch requests */
   'Content-Type'?: string;
+  /** Subscription entitlement for advanced SOGS servers only. */
+  'X-Advanced-Entitlement'?: string;
 };
 
 /**

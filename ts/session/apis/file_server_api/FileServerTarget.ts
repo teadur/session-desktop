@@ -107,7 +107,54 @@ function isTestFileServerConfigured() {
   return testFromEnv !== null;
 }
 
-const FILE_SERVERS: Record<'DEFAULT' | 'POTATO' | 'TEST', FileServerConfigType> = {
+/**
+ * Advanced (subscription) file server for the fork MVP, supplied through:
+ *
+ *   ADVANCED_FILE_SERVER_URL    e.g. https://files.example.invalid
+ *   ADVANCED_FILE_SERVER_ED_PK  the server's Ed25519 pubkey (hex)
+ *
+ * As with TEST, the X25519 key is derived from the Ed25519 key. A production
+ * build should source this from the signed advanced-server registry.
+ */
+const advancedFromEnv = ((): { url: string; edPk: string } | null => {
+  const value = (name: string) => (process.env[name] ?? '').trim();
+  const url = value('ADVANCED_FILE_SERVER_URL').replace(/\/$/, '');
+  const edPk = value('ADVANCED_FILE_SERVER_ED_PK').toLowerCase();
+  if (!url && !edPk) {
+    return null;
+  }
+  if (!url || !edPk) {
+    throw new Error('ADVANCED_FILE_SERVER_URL and ADVANCED_FILE_SERVER_ED_PK must be set together');
+  }
+  if (!/^https?:\/\/[^/\s]+$/.test(url)) {
+    throw new Error(`ADVANCED_FILE_SERVER_URL must look like http://host:port (got "${url}")`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(edPk)) {
+    throw new Error('ADVANCED_FILE_SERVER_ED_PK must be a 64-character hex Ed25519 pubkey');
+  }
+  return { url, edPk };
+})();
+
+let advancedTargetCache: FileServerConfigType | null = null;
+
+function advancedTarget(): FileServerConfigType {
+  if (!advancedTargetCache) {
+    advancedTargetCache = {
+      url: advancedFromEnv?.url ?? 'https://advanced-file-server-not-configured.invalid',
+      edPk: advancedFromEnv?.edPk ?? '',
+      xPk: advancedFromEnv
+        ? to_hex(crypto_sign_ed25519_pk_to_curve25519(from_hex(advancedFromEnv.edPk)))
+        : '',
+    };
+  }
+  return advancedTargetCache;
+}
+
+function isAdvancedFileServerConfigured() {
+  return advancedFromEnv !== null;
+}
+
+const FILE_SERVERS: Record<'DEFAULT' | 'POTATO' | 'TEST' | 'ADVANCED', FileServerConfigType> = {
   DEFAULT: {
     url: `http://${SERVER_HOSTS.DEFAULT_FILE_SERVER}`,
     xPk: '09324794aa9c11948189762d198c618148e9136ac9582068180661208927ef34',
@@ -122,6 +169,9 @@ const FILE_SERVERS: Record<'DEFAULT' | 'POTATO' | 'TEST', FileServerConfigType> 
   // load, where libsodium may not be ready yet.
   get TEST() {
     return testTarget();
+  },
+  get ADVANCED() {
+    return advancedTarget();
   },
 };
 
@@ -149,6 +199,14 @@ function fileUrlToFileTarget(url: string): FILE_SERVER_TARGET_TYPE {
           return 'TEST';
         }
         break;
+      case 'ADVANCED':
+        if (
+          isAdvancedFileServerConfigured() &&
+          parsedUrl.host === new URL(FILE_SERVERS.ADVANCED.url).host
+        ) {
+          return 'ADVANCED';
+        }
+        break;
       case 'POTATO':
         if (parsedUrl.host.includes(POTATO_FS_HOST)) {
           return 'POTATO';
@@ -169,6 +227,7 @@ function fileUrlToFileTarget(url: string): FILE_SERVER_TARGET_TYPE {
 export const FS = {
   isDefaultFileServer,
   isTestFileServerConfigured,
+  isAdvancedFileServerConfigured,
   FILE_SERVERS,
   fileUrlToFileTarget,
 };

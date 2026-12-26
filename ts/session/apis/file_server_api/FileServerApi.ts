@@ -20,6 +20,7 @@ import {
   stringifyFragmentParams,
 } from '../../url';
 import { FS, type FILE_SERVER_TARGET_TYPE } from './FileServerTarget';
+import { getValidEntitlementToken } from '../../advanced/provider';
 import { getFeatureFlag } from '../../../state/ducks/types/releasedFeaturesReduxTypes';
 import { stringify } from '../../../types/sqlSharedTypes';
 
@@ -40,19 +41,39 @@ function getShortTTLHeadersIfNeeded(): Record<string, string> {
  * @returns null or the complete URL to share this file
  */
 export const uploadFileToFsWithOnionV4 = async (
-  fileContent: ArrayBuffer
+  fileContent: ArrayBuffer,
+  options?: { preferAdvanced?: boolean }
 ): Promise<{ fileUrl: string; expiresMs: number } | null> => {
   if (!fileContent || !fileContent.byteLength) {
     return null;
   }
 
+  // Advanced uploads are opt-in per call site (attachments, not avatars) and
+  // require a valid subscription entitlement. Without one we fall back to
+  // the official file server rather than failing the message send. The
+  // advanced server verifies the token again server-side.
+  const advancedEntitlement =
+    options?.preferAdvanced && FS.isAdvancedFileServerConfigured()
+      ? await getValidEntitlementToken({
+          audience: process.env.ADVANCED_FILE_SERVER_ID?.trim() || 'advanced-files-1',
+          scope: 'files:advanced-upload',
+        })
+      : null;
+
   // TEST wins over POTATO: a run that configured a local file server meant it, and falling through to
   // a remote one would put the upload somewhere the test cannot reach.
   const target = FS.isTestFileServerConfigured()
     ? 'TEST'
-    : process.env.POTATO_FS
-      ? 'POTATO'
-      : 'DEFAULT';
+    : advancedEntitlement
+      ? 'ADVANCED'
+      : process.env.POTATO_FS
+        ? 'POTATO'
+        : 'DEFAULT';
+
+  const headers: Record<string, string | number> = { ...getShortTTLHeadersIfNeeded() };
+  if (target === 'ADVANCED' && advancedEntitlement) {
+    headers['X-Advanced-Entitlement'] = advancedEntitlement;
+  }
 
   const result = await OnionSending.sendBinaryViaOnionV4ToFileServer({
     abortSignal: new AbortController().signal,
@@ -61,7 +82,7 @@ export const uploadFileToFsWithOnionV4 = async (
     endpoint: FILE_ENDPOINT,
     method: 'POST',
     timeoutMs: 30 * DURATION.SECONDS, // longer time for file upload
-    headers: getShortTTLHeadersIfNeeded(),
+    headers,
   });
 
   if (!batchGlobalIsSuccess(result)) {

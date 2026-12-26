@@ -12,6 +12,8 @@ import {
 } from '../utils/OpenGroupUtils';
 import { hasExistingOpenGroup } from './ApiUtil';
 import { getOpenGroupManager } from './OpenGroupManagerV2';
+import { getValidEntitlementToken } from '../../../advanced/provider';
+import { findServer, getAdvancedRegistry } from '../../../advanced/registry';
 
 // Inputs that should work:
 // https://sessionopengroup.co/main?public_key=658d29b91892a2389505596b135e76a53db6e11d613a51dbd3d0816adffb231c
@@ -138,6 +140,36 @@ export async function joinOpenGroupV2WithUIEvents(
     }
     const alreadyExist = hasExistingOpenGroup(parsedRoom.serverUrl, parsedRoom.roomId);
     const conversationID = getOpenGroupV2ConversationId(parsedRoom.serverUrl, parsedRoom.roomId);
+
+    // User-initiated joins to a recognised advanced community require a
+    // subscription entitlement. Synced rooms (no UI callback) are not
+    // blocked here: they should appear locked/expired rather than vanish.
+    // The advanced SOGS repeats this check server-side on every request.
+    if (uiCallback && !alreadyExist && !ConvoHub.use().get(conversationID)) {
+      const advancedServer = findServer(getAdvancedRegistry(), {
+        kind: 'sogs',
+        serverUrl: parsedRoom.serverUrl,
+        serverPublicKey: parsedRoom.serverPublicKey,
+      });
+      if (advancedServer?.tier === 'advanced') {
+        const entitlement = await getValidEntitlementToken({
+          audience: advancedServer.id,
+          scope: 'community:advanced',
+        });
+        if (!entitlement) {
+          const message = 'This advanced community requires an active subscription.';
+          if (showToasts) {
+            ToastUtils.pushToastError('advancedEntitlementRequired', message);
+          }
+          if (errorHandler) {
+            errorHandler(message);
+          }
+          uiCallback({ loadingState: 'failed', conversationKey: null });
+          return false;
+        }
+      }
+    }
+
     if (alreadyExist || ConvoHub.use().get(conversationID)) {
       const existingConvo = ConvoHub.use().get(conversationID);
       await existingConvo.setDidApproveMe(true, false);

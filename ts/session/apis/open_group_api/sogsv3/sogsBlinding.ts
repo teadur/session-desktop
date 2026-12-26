@@ -14,6 +14,8 @@ import {
   toX25519,
 } from '../../../utils/SodiumUtils';
 import { OnionSending } from '../../../onions/onionSend';
+import { getValidEntitlementToken } from '../../../advanced/provider';
+import { findServer, getAdvancedRegistry } from '../../../advanced/registry';
 
 async function getSogsSignature({
   blinded,
@@ -96,6 +98,24 @@ async function getOpenGroupHeaders(data: {
     'X-SOGS-Nonce': fromUInt8ArrayToBase64(nonce),
     'X-SOGS-Signature': fromUInt8ArrayToBase64(signature),
   };
+
+  // Attach a subscription entitlement only to a recognised advanced SOGS,
+  // bound to the blinded identity this request already presents. Never send
+  // it to official or arbitrary public servers.
+  const advancedServer = findServer(getAdvancedRegistry(), {
+    kind: 'sogs',
+    serverPublicKey: toHex(serverPK),
+  });
+  if (advancedServer?.tier === 'advanced') {
+    const entitlement = await getValidEntitlementToken({
+      audience: advancedServer.id,
+      scope: 'community:advanced',
+      subject: pubkey,
+    });
+    if (entitlement) {
+      headers['X-Advanced-Entitlement'] = entitlement;
+    }
+  }
 
   return headers;
 }
