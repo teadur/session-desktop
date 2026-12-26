@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import { canonicalJson, parseEntitlementToken } from '../../../../session/advanced/entitlement';
 import { decideAdvancedAccess } from '../../../../session/advanced/policy';
 import { buildAdvancedRegistry, findServer } from '../../../../session/advanced/registry';
+import { parseRegistryManifest } from '../../../../session/advanced/registryManifest';
 import type { EntitlementClaims } from '../../../../session/advanced/types';
 
 function makeToken(overrides: Partial<EntitlementClaims> = {}): string {
@@ -132,5 +133,57 @@ describe('advanced subscription MVP', () => {
         nowSeconds: 1_700_000_100,
       })
     ).to.deep.eq({ allowed: false, reason: 'ENTITLEMENT_REQUIRED' });
+  });
+
+  it('parses a valid registry manifest and rejects official/expired entries', () => {
+    const now = 1_700_000_100;
+    const manifest = {
+      version: 1,
+      issuedAt: now - 60,
+      expiresAt: now + 86400,
+      servers: [
+        {
+          id: 'advanced-sogs-1',
+          kind: 'sogs',
+          tier: 'advanced',
+          operator: 'Test',
+          baseUrl: 'https://sogs.example.invalid',
+          serverPublicKey: '33'.repeat(32),
+          capabilities: ['entitlement-v1'],
+          requiredScopes: ['community:advanced'],
+        },
+      ],
+    };
+    expect(parseRegistryManifest(manifest, now)?.servers).to.have.length(1);
+    expect(parseRegistryManifest({ ...manifest, expiresAt: now - 1 }, now)).to.eq(null);
+    const official = {
+      ...manifest,
+      servers: [{ ...manifest.servers[0], baseUrl: 'https://open.getsession.org' }],
+    };
+    expect(parseRegistryManifest(official, now)).to.eq(null);
+  });
+
+  it('manifest servers win over env servers with the same id', () => {
+    const merged = buildAdvancedRegistry(
+      {
+        ADVANCED_SOGS_URL: 'https://env.example.invalid',
+        ADVANCED_SOGS_PUBLIC_KEY: '11'.repeat(32),
+      },
+      [
+        {
+          id: 'advanced-sogs-1',
+          kind: 'sogs',
+          tier: 'advanced',
+          operator: 'Manifest',
+          baseUrl: 'https://manifest.example.invalid',
+          serverPublicKey: '33'.repeat(32),
+          capabilities: [],
+          requiredScopes: ['community:advanced'],
+        },
+      ]
+    );
+    const sogs = merged.servers.filter(s => s.id === 'advanced-sogs-1');
+    expect(sogs).to.have.length(1);
+    expect(sogs[0].baseUrl).to.eq('https://manifest.example.invalid');
   });
 });

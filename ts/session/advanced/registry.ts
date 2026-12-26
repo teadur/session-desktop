@@ -51,13 +51,21 @@ function cleanHex64(value: string | undefined): string | null {
 }
 
 export function buildAdvancedRegistry(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  manifestServers: Array<AdvancedServerDescriptor> = []
 ): AdvancedRegistry {
   const servers: Array<AdvancedServerDescriptor> = [OFFICIAL_SOGS, OFFICIAL_FILE_SERVER];
 
+  // Signed-manifest entries (signature verified before caching, see
+  // provider.refreshAdvancedRegistry). Manifest entries win over env
+  // entries with the same id; official entries are pinned above and the
+  // manifest parser rejects anything claiming to be official.
+  const manifestIds = new Set(manifestServers.map(s => s.id));
+  servers.push(...manifestServers);
+
   const sogsUrl = cleanUrl(env.ADVANCED_SOGS_URL);
   const sogsPublicKey = cleanHex64(env.ADVANCED_SOGS_PUBLIC_KEY);
-  if (sogsUrl && sogsPublicKey) {
+  if (sogsUrl && sogsPublicKey && !manifestIds.has(env.ADVANCED_SOGS_ID?.trim() || 'advanced-sogs-1')) {
     servers.push({
       id: env.ADVANCED_SOGS_ID?.trim() || 'advanced-sogs-1',
       kind: 'sogs',
@@ -72,7 +80,7 @@ export function buildAdvancedRegistry(
 
   const fileServerUrl = cleanUrl(env.ADVANCED_FILE_SERVER_URL);
   const fileServerPublicKey = cleanHex64(env.ADVANCED_FILE_SERVER_ED_PK);
-  if (fileServerUrl && fileServerPublicKey) {
+  if (fileServerUrl && fileServerPublicKey && !manifestIds.has(env.ADVANCED_FILE_SERVER_ID?.trim() || 'advanced-files-1')) {
     servers.push({
       id: env.ADVANCED_FILE_SERVER_ID?.trim() || 'advanced-files-1',
       kind: 'file-server',
@@ -90,10 +98,16 @@ export function buildAdvancedRegistry(
 }
 
 let cachedRegistry: AdvancedRegistry | null = null;
+let manifestServers: Array<AdvancedServerDescriptor> = [];
+
+export function setManifestServers(servers: Array<AdvancedServerDescriptor>): void {
+  manifestServers = servers;
+  cachedRegistry = null;
+}
 
 export function getAdvancedRegistry(): AdvancedRegistry {
   if (!cachedRegistry) {
-    cachedRegistry = buildAdvancedRegistry();
+    cachedRegistry = buildAdvancedRegistry(process.env, manifestServers);
   }
   return cachedRegistry;
 }

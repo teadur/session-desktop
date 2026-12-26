@@ -1,10 +1,17 @@
 import { getSodiumRenderer } from '../crypto';
 import { Storage } from '../../util/storage';
 import { hexToBytes, parseEntitlementToken, validateEntitlementClaims } from './entitlement';
+import { setManifestServers } from './registry';
+import {
+  base64UrlToBytes,
+  parseRegistryManifest,
+  registryManifestSigningInput,
+} from './registryManifest';
 import type { AdvancedScope } from './types';
 
 const STORAGE_KEY = 'advanced_entitlement_tokens_v1';
 const REFRESH_STORAGE_KEY = 'advanced_entitlement_refresh_v1';
+const REGISTRY_STORAGE_KEY = 'advanced_registry_manifest_v1';
 
 type TokenMap = Record<string, string>;
 
@@ -198,4 +205,87 @@ export async function getValidEntitlementToken(args: {
     return check();
   }
   return null;
+}
+
+/**
+ * Fetch the signed advanced-server registry manifest from the issuer,
+ * verify it against ADVANCED_ISSUER_ED_PK, cache it, and merge it into the
+ * in-memory registry. Returns false (keeping any previous registry) on any
+ * failure: unsigned, expired, or malformed manifests are never trusted.
+ */
+export async function refreshAdvancedRegistry(): Promise<boolean> {
+  const base = issuerUrl();
+  const issuerPublicKeyHex = process.env.ADVANCED_ISSUER_ED_PK?.trim().toLowerCase();
+  const issuerPublicKey = issuerPublicKeyHex ? hexToBytes(issuerPublicKeyHex) : null;
+  if (!base || !issuerPublicKey || issuerPublicKey.length !== 32) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${base}/v1/registry`);
+    if (!res.ok) {
+      return false;
+    }
+    const body = (await res.json()) as { manifest?: unknown; signature?: string };
+    const manifest = parseRegistryManifest(body.manifest);
+    const signature = body.signature ? base64UrlToBytes(body.signature) : null;
+    if (!manifest || !signature) {
+      return false;
+    }
+    const sodium = await getSodiumRenderer();
+    const valid = sodium.crypto_sign_verify_detached(
+      signature,
+      new TextEncoder().encode(registryManifestSigningInput(body.manifest)),
+      issuerPublicKey
+    );
+    if (!valid) {
+      return false;
+    }
+    await Storage.put(REGISTRY_STORAGE_KEY, JSON.stringify(manifest));
+    setManifestServers(manifest.servers);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Load a previously verified cached manifest (expiry re-checked). */
+export function loadCachedAdvancedRegistry(): boolean {
+  try {
+    const raw = Storage.get(REGISTRY_STORAGE_KEY) as string | undefined;
+    const manifest = raw ? parseRegistryManifest(JSON.parse(raw)) : null;
+    if (!manifest) {
+      return false;
+    }
+    setManifestServers(manifest.servers);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type AdvancedSubscriptionStatus = {
+  hasRefreshToken: boolean;
+  audiences: Array<{ audience: string; expiresAt: number | null; active: boolean }>;
+};
+
+/** Local subscription status for UI display; does not contact the issuer. */
+export function getAdvancedSubscriptionStatus(
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): AdvancedSubscriptionStatus {
+  const audiences = Object.entries(readTokenMap()).map(([audience, token]) => {
+    const claims = parseEntitlementToken(token)?.claims;
+    return {
+      audience,
+      expiresAt: claims?.exp ?? null,
+      active: Boolean(claims && claims.exp > nowSeconds),
+    };
+  });
+  let hasRefreshToken = false;
+  try {
+    const raw = Storage.get(REFRESH_STORAGE_KEY) as string | undefined;
+    hasRefreshToken = Boolean(raw && (JSON.parse(raw) as { refreshToken?: string }).refreshToken);
+  } catch {
+    hasRefreshToken = false;
+  }
+  return { hasRefreshToken, audiences };
 }
