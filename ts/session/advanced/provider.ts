@@ -4,6 +4,7 @@ import { hexToBytes, parseEntitlementToken, validateEntitlementClaims } from './
 import type { AdvancedScope } from './types';
 
 const STORAGE_KEY = 'advanced_entitlement_tokens_v1';
+const REFRESH_STORAGE_KEY = 'advanced_entitlement_refresh_v1';
 
 type TokenMap = Record<string, string>;
 
@@ -35,6 +36,96 @@ export async function storeEntitlementToken(audience: string, token: string): Pr
 
 export async function clearEntitlementTokens(): Promise<void> {
   await Storage.remove(STORAGE_KEY);
+  await Storage.remove(REFRESH_STORAGE_KEY);
+}
+
+type IssuerResponse = {
+  tokens?: Record<string, string>;
+  refresh_token?: string;
+  device_id?: string;
+  error?: string;
+};
+
+async function storeIssuerResponse(body: IssuerResponse): Promise<void> {
+  if (body.tokens) {
+    const map = readTokenMap();
+    for (const [audience, token] of Object.entries(body.tokens)) {
+      if (typeof token === 'string') {
+        map[audience] = token;
+      }
+    }
+    await Storage.put(STORAGE_KEY, JSON.stringify(map));
+  }
+  if (body.refresh_token) {
+    await Storage.put(
+      REFRESH_STORAGE_KEY,
+      JSON.stringify({ refreshToken: body.refresh_token, deviceId: body.device_id })
+    );
+  }
+}
+
+function issuerUrl(): string | null {
+  return process.env.ADVANCED_ISSUER_URL?.trim().replace(/\/$/, '') || null;
+}
+
+/**
+ * Redeem a subscription code with the issuer. `subjects` maps audience id
+ * to the per-server subject (blinded Session ID for SOGS, ephemeral subject
+ * for the file server) so the issuer never learns the main Session ID.
+ */
+export async function redeemAdvancedSubscription(args: {
+  code: string;
+  subjects: Record<string, string>;
+  deviceId?: string;
+}): Promise<boolean> {
+  const base = issuerUrl();
+  if (!base) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${base}/v1/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: args.code,
+        subjects: args.subjects,
+        device_id: args.deviceId,
+      }),
+    });
+    if (!res.ok) {
+      return false;
+    }
+    await storeIssuerResponse((await res.json()) as IssuerResponse);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshEntitlement(subjects: Record<string, string>): Promise<boolean> {
+  const base = issuerUrl();
+  if (!base) {
+    return false;
+  }
+  try {
+    const raw = Storage.get(REFRESH_STORAGE_KEY) as string | undefined;
+    const stored = raw ? (JSON.parse(raw) as { refreshToken?: string }) : null;
+    if (!stored?.refreshToken) {
+      return false;
+    }
+    const res = await fetch(`${base}/v1/refresh`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refresh_token: stored.refreshToken, subjects }),
+    });
+    if (!res.ok) {
+      return false;
+    }
+    await storeIssuerResponse((await res.json()) as IssuerResponse);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function candidateToken(audience: string): string | null {
@@ -73,22 +164,38 @@ export async function getValidEntitlementToken(args: {
   subject?: string;
   nowSeconds?: number;
 }): Promise<string | null> {
-  const token = candidateToken(args.audience);
-  if (!token) {
-    return null;
+  const check = async (): Promise<string | null> => {
+    const token = candidateToken(args.audience);
+    if (!token) {
+      return null;
+    }
+    const parsed = parseEntitlementToken(token);
+    if (!parsed) {
+      return null;
+    }
+    const error = validateEntitlementClaims(parsed.claims, {
+      audience: args.audience,
+      scope: args.scope,
+      nowSeconds: args.nowSeconds ?? Math.floor(Date.now() / 1000),
+      subject: args.subject,
+    });
+    if (error) {
+      return null;
+    }
+    return (await verifySignature(token)) ? token : null;
+  };
+
+  const existing = await check();
+  if (existing) {
+    return existing;
   }
-  const parsed = parseEntitlementToken(token);
-  if (!parsed) {
-    return null;
+  // Token missing/expired: try one issuer refresh, reusing the subject the
+  // caller supplied or the subject from the previous token for this audience.
+  const previous = candidateToken(args.audience);
+  const previousSubject = previous ? parseEntitlementToken(previous)?.claims.sub : undefined;
+  const subject = args.subject ?? previousSubject;
+  if (subject && (await refreshEntitlement({ [args.audience]: subject }))) {
+    return check();
   }
-  const error = validateEntitlementClaims(parsed.claims, {
-    audience: args.audience,
-    scope: args.scope,
-    nowSeconds: args.nowSeconds ?? Math.floor(Date.now() / 1000),
-    subject: args.subject,
-  });
-  if (error) {
-    return null;
-  }
-  return (await verifySignature(token)) ? token : null;
+  return null;
 }
