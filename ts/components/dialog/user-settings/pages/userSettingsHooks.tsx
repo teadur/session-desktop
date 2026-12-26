@@ -37,6 +37,9 @@ export function useUserSettingsTitle(page: UserSettingsModalState | undefined) {
       return tr('preferences');
     case 'network':
       return tr('networkName');
+    case 'advanced':
+      // Plain English for the MVP fork; localize before public release.
+      return 'Advanced subscription';
     case 'password':
       return page.passwordAction === 'remove'
         ? tr('passwordRemove')
@@ -80,6 +83,7 @@ export function useUserSettingsCloseAction(props: UserSettingsModalState) {
     case 'password':
     case 'export-backup':
     case 'network':
+    case 'advanced':
     case 'pro':
     case 'proNonOriginating':
       return () => {
@@ -131,6 +135,7 @@ export function useUserSettingsBackAction(modalState: UserSettingsModalState) {
     case 'privacy':
     case 'preferences':
     case 'network':
+    case 'advanced':
     case 'pro':
       settingsPageToDisplayOnBack = 'default';
       break;

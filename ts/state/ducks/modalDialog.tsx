@@ -36,7 +36,8 @@ export type UserSettingsPage =
   | 'preferences'
   | 'network'
   | 'pro'
-  | 'proNonOriginating';
+  | 'proNonOriginating'
+  | 'advanced';
 
 export type WithUserSettingsPage = {
   overrideBackAction?: () => void;

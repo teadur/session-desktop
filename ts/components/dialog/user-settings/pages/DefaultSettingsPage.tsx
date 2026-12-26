@@ -100,6 +100,37 @@ function SessionProSection() {
   );
 }
 
+function AdvancedSection() {
+  const dispatch = getAppDispatch();
+  // Only show when this build is configured for advanced subscription.
+  if (!process.env.ADVANCED_ISSUER_URL?.trim()) {
+    return null;
+  }
+  return (
+    <PanelButtonGroup>
+      <button
+        type="button"
+        data-testid="advanced-settings-menu-item"
+        onClick={() => {
+          dispatch(userSettingsModal({ userSettingsPage: 'advanced' }));
+        }}
+        style={{
+          background: 'transparent',
+          border: 'none',
+          color: 'var(--text-primary-color)',
+          cursor: 'pointer',
+          fontSize: 'var(--font-size-md)',
+          padding: '12px 16px',
+          textAlign: 'left',
+          width: '100%',
+        }}
+      >
+        Advanced subscription
+      </button>
+    </PanelButtonGroup>
+  );
+}
+
 function MiscSection() {
   const dispatch = getAppDispatch();
   return (
@@ -402,6 +433,7 @@ export const DefaultSettingPage = (modalState: UserSettingsModalState) => {
         />
 
         <SessionProSection />
+        <AdvancedSection />
         <MiscSection />
         <SettingsSection />
         <AdminSection />

@@ -1,5 +1,6 @@
 import { type UserSettingsModalState } from '../../../state/ducks/modalDialog';
 import { assertUnreachable } from '../../../types/sqlSharedTypes';
+import { AdvancedSettingsPage } from './pages/AdvancedSettingsPage';
 import { AppearanceSettingsPage } from './pages/AppearanceSettingsPage';
 import { BlockedContactsSettingsPage } from './pages/BlockedContactsSettingsPage';
 import { ConversationSettingsPage } from './pages/ConversationSettingsPage';
@@ -47,6 +48,8 @@ export const UserSettingsDialog = (modalState: UserSettingsModalState) => {
       return <ExportBackupSettingsPage {...modalState} />;
     case 'network':
       return <SessionNetworkPage {...modalState} />;
+    case 'advanced':
+      return <AdvancedSettingsPage {...modalState} />;
     case 'pro':
       return <ProSettingsPage {...modalState} />;
     case 'proNonOriginating':
